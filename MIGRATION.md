@@ -17,6 +17,8 @@ Manual steps below that the projects' own scripts should do:
 - MyHomeHub `app:start`: run `docker compose pull` first. The compose file has `build:`, so `up` builds the image when it's missing instead of pulling it
 - MyHomeHub `watcher:start` and `watcher:restart`: create `~/.docker/config.json` if it's missing. Otherwise Docker mounts a root-owned folder in its place
 - This repo's `arp-scan:schedule` and `arp-scan`: default to the default route's interface (`ip route show default`) instead of `wlan0`. The server uses `eno1`
+- MyHomeMediaManager: add a script that pulls and starts all services except Redis, without the `transmission:start` and `sabnzbd:start` overwrite of copied settings
+- MyHomeMediaManager: mount the drive once as `${MEDIA_PATH}:/data` in Radarr, Sonarr, Transmission and SABnzbd (separate mounts block hardlinks, so imports copy and seeding takes double space). Keep Jellyfin's paths, drop the app's unused media mounts and `FileService`, replace the three `MEDIA_*_PATH` with one, then update the services' root and download folders. Also check the duplicate `PGID` in the services' env files
 
 ## Installing Debian (this migration only)
 
@@ -300,3 +302,52 @@ docker compose pull # The file also has "build:", so "up" alone builds the image
 npm run app:start # Starts the services in order, with the MQTT password file and zigbee2mqtt config sync
 docker compose ps
 ```
+
+## 15. Move MyHomeMediaManager (server, laptop)
+
+```bash
+git clone git@github.com:IlyaMatsuev/MyHomeMediaManager.git ~/projects/my-home-media-manager
+```
+
+The media is on an external drive, which moves to the server. Redis already runs from MyHomeHub. On the laptop, look up the drive's fstab line, the `media` group and the services' hosts:
+
+```bash
+OLD=$(ssh ilya@192.168.0.101 'ls -d ~/Desktop/projects/*media*') && echo $OLD
+ssh ilya@192.168.0.101 "grep -v '^#' /etc/fstab; getent group media; grep -h -E '_HOST|PGID' $OLD/.env $OLD/configs/*/.env.*"
+```
+
+The drive was mounted at `/media/ilya/hdd` (UUID `86ac27d9-1b30-4f4e-8549-da5b6a290c72`, `nofail`), `media` is GID `1001`, and the hosts are `127.0.0.1`, so they work unchanged.
+
+Stop the stack before unplugging the drive: without it, Docker mounts empty folders and a Jellyfin library scan can drop the whole library. Then move `.env` and the services' configs, and unmount the drive and comment out its fstab line:
+
+```bash
+ssh ilya@192.168.0.101 "cd $OLD && docker compose stop"
+ssh -t ilya@192.168.0.101 "cd $OLD && sudo tar --numeric-owner -cf /tmp/media-state.tar .env configs && sudo chown ilya: /tmp/media-state.tar"
+scp ilya@192.168.0.101:/tmp/media-state.tar /tmp/
+sudo tar --numeric-owner -xpf /tmp/media-state.tar -C ~/projects/my-home-media-manager
+ssh -t ilya@192.168.0.101 "sudo sed -i '/86ac27d9/s/^/#/' /etc/fstab && sudo umount /media/ilya/hdd"
+```
+
+Plug the drive into the server and mount it at `/mnt/ssd` (`nofail` so the server still boots without it), then point the media paths in `.env` there:
+
+```bash
+sudo groupadd -g 1001 media && sudo usermod -aG media ilya # Same GID as on the laptop, the files keep it
+sudo mkdir -p /mnt/ssd
+echo 'UUID=86ac27d9-1b30-4f4e-8549-da5b6a290c72 /mnt/ssd auto nosuid,nodev,nofail 0 2' | sudo tee -a /etc/fstab
+sudo systemctl daemon-reload && sudo mount -a
+ls /mnt/ssd
+cd ~/projects/my-home-media-manager
+grep MEDIA_ .env # Paths on the laptop, under /media/ilya/hdd
+sed -i 's#/media/ilya/hdd#/mnt/ssd#' .env
+```
+
+Start everything except Redis. Don't use `transmission:start` or `sabnzbd:start`: they overwrite the copied settings with the examples:
+
+```bash
+S="transmission sabnzbd prowlarr radarr sonarr jellyfin jellyseerr my-home-media-manager"
+docker compose pull $S # The app also has "build:"
+docker compose up -d $S
+docker compose ps
+```
+
+Check that Jellyfin at `http://192.168.0.100:8096` still lists the library and plays something.
