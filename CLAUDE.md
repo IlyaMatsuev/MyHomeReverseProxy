@@ -20,6 +20,7 @@ MyHomeReverseProxy, part of the MyHome ecosystem: configuration for running Trae
 - **traefik/scripts/setup_logrotate.sh** - Writes `/etc/logrotate.d/traefik` for `access.log` (Traefik doesn't rotate it)
 - **pihole/** - PiHole env example, `data/` and `dnsmasq.d/` volumes (gitignored)
 - **utils/** - Scripts: `arp-scan/`, `duckdns/` (IP update and cron scheduling), `ssh/` (client/server setup, verify), `scripts/read-env.sh` (sourced helper that reads a variable from the root `.env`)
+- **MIGRATION.md** - Runbook for moving the server to new hardware (Ubuntu laptop -> Debian 13 on a ThinkCentre M920q), written step by step as the migration happens; the base for automating it later
 
 ## Key Patterns
 
